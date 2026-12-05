@@ -52,9 +52,10 @@ function makeCtx(form = {}, records = RECORDS) {
   const snapshot = store.getSnapshot();
   const state = {
     search: '',
-    lastSaved: '',
+    lastSaved: null,
+    countedBy: 'María',
     focusQuantity: false,
-    form: { date: '', countedBy: '', supplyId: '', unit: '', quantity: '', ...form }
+    form: { supplyId: '', unit: '', quantity: '', ...form }
   };
   return { store, snapshot, today: TODAY, state };
 }
@@ -89,7 +90,8 @@ test('Inventario ofrece contar los productos que faltan', () => {
 test('Inventario felicita cuando ya se contó todo', () => {
   const ctx = makeCtx();
   for (const supply of ctx.snapshot.supplies) {
-    ctx.store.records.push(      rec(`today-${supply.id}`, 'count', { date: TODAY, supplyId: supply.id, quantity: 1 })
+    ctx.store.records.push(
+      rec(`today-${supply.id}`, 'count', { date: TODAY, supplyId: supply.id, quantity: 1 })
     );
   }
   const html = textOf(inventario.render(ctx));
@@ -114,16 +116,36 @@ test('Registrar propone la unidad del último conteo del producto', () => {
   assert.match(html, /Según el sistema debería haber <strong>8,000 g<\/strong>/);
 });
 
-test('Registrar ofrece los nombres de quienes ya contaron', () => {
+test('Registrar solo pide producto, cantidad y unidad (nada de fecha ni nombre)', () => {
   const html = registrar.render(makeCtx());
-  assert.match(html, /data-name="María"/);
+  assert.match(html, /name="supplyId"/);
+  assert.match(html, /name="quantity"/);
+  assert.match(html, /name="unit"/);
+  assert.doesNotMatch(html, /name="date"/);
+  assert.doesNotMatch(html, /name="countedBy"/);
+  assert.doesNotMatch(html, /Conteos de hoy/);
+});
+
+test('Registrar muestra la fecha de hoy y el nombre de quien usa la app', () => {
+  const html = textOf(registrar.render(makeCtx()));
+  assert.match(html, /Hoy sábado 5 de diciembre/);
+  assert.match(html, /María/);
 });
 
 test('Registrar sugiere el siguiente producto que falta', () => {
-  const ctx = makeCtx({ supplyId: 'sup-oreo', countedBy: 'María' });
-  ctx.state.lastSaved = 'Galleta Oreo: 1,500 g';
+  const ctx = makeCtx({ supplyId: 'sup-oreo' });
+  ctx.state.lastSaved = { id: 'nuevo', supplyId: 'sup-oreo', text: 'Galleta Oreo: 1,500 g' };
   const html = textOf(registrar.render(ctx));
-  assert.match(html, /Guardado: Galleta Oreo: 1,500 g Siguiente: Base de nieve/);
+  assert.match(html, /Guardado: Galleta Oreo: 1,500 g/);
+  assert.match(html, /Siguiente: Base de nieve/);
+  assert.match(html, /Deshacer/);
+});
+
+test('Registrar avisa cuando el conteo quedó esperando internet', () => {
+  const ctx = makeCtx();
+  ctx.state.lastSaved = { id: 'nuevo', supplyId: 'sup-oreo', text: 'Galleta Oreo: 1,500 g', offline: true };
+  const html = textOf(registrar.render(ctx));
+  assert.match(html, /Guardado en este teléfono: Galleta Oreo: 1,500 g\. Se subirá cuando vuelva el internet/);
 });
 
 test('Registrar pega el botón de guardar solo cuando ya hay cantidad', () => {
@@ -132,15 +154,6 @@ test('Registrar pega el botón de guardar solo cuando ya hay cantidad', () => {
 });
 
 test('Registrar avisa si el producto ya se contó ese día', () => {
-  const html = textOf(registrar.render(makeCtx({ supplyId: 'sup-oreo', date: TODAY })));
-  assert.match(html, /Ya hay un conteo de este producto/);
-});
-
-test('Registrar lista los conteos de hoy con quién los hizo', () => {
-  const html = textOf(registrar.render(makeCtx()));
-  assert.match(html, /Conteos de hoy 1/);
-  // La hora cambia según el sistema ("10:30 am" o "10:30 a.m."); solo se
-  // revisa que traiga quién lo hizo y la hora.
-  assert.match(html, /Galleta Oreo María · \d{1,2}:\d{2}/);
-  assert.match(html, /1,500 g/);
+  const html = textOf(registrar.render(makeCtx({ supplyId: 'sup-oreo' })));
+  assert.match(html, /Ya hay un conteo de este producto hoy hecho por María/);
 });

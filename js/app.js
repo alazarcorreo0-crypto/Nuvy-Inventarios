@@ -1,5 +1,5 @@
 import { APP_CONFIG } from './config.js';
-import { mergeCounterNames, recentCounters } from './core/counted-by.js';
+import { normalizeCountedBy } from './core/counted-by.js';
 import { todayInTimeZone } from './core/dates.js';
 import { normalizeFamilyCode } from './core/validation.js';
 import { FirestoreAdapter } from './services/firestore-adapter.js';
@@ -7,8 +7,9 @@ import { InventoryStore } from './services/store.js';
 import {
   getEffectiveFirebaseConfig,
   parseSetupFromUrl,
-  readRememberedNames,
+  readCountedBy,
   readStoredFamilyCode,
+  saveCountedBy,
   saveFamilyCode
 } from './services/settings-store.js';
 import { escapeHtml, notice, syncPill } from './ui/components.js';
@@ -27,7 +28,10 @@ const VIEW_MODULES = { inventario, registrar };
 const state = {
   tab: 'inventario',
   today: todayInTimeZone(APP_CONFIG.businessTimeZone),
+  /** Código de familia con el que trabaja este teléfono. */
   familyCode: null,
+  /** Nombre de quien usa la app en este teléfono (se guarda en cada conteo). */
+  countedBy: '',
   store: null,
   snapshot: null,
   unsubscribeStore: null,
@@ -37,11 +41,8 @@ const state = {
   pendingRender: false,
   focusQuantity: false,
   search: '',
-  lastSaved: '',
-  namePrefilled: false,
+  lastSaved: null,
   form: {
-    date: '',
-    countedBy: '',
     supplyId: '',
     unit: '',
     quantity: ''
@@ -52,7 +53,7 @@ let onboardingOpen = false;
 
 const dom = {
   viewRoot: null,
-  familyChip: null,
+  profileChip: null,
   syncWrap: null,
   tabbar: null,
   loadingScreen: null,
@@ -76,7 +77,7 @@ function makeContext() {
     toast,
     installApp,
     startCount,
-    changeFamily
+    editProfile
   };
 }
 
@@ -92,10 +93,12 @@ function renderTabbar() {
 }
 
 function updateChrome() {
-  if (dom.familyChip) {
-    dom.familyChip.classList.toggle('hidden', !state.familyCode);
-    dom.familyChip.innerHTML = `${icon('users')}<span>${escapeHtml(state.familyCode ?? '')}</span>`;
-    dom.familyChip.title = 'Cambiar de código de familia';
+  // Arriba se ve el nombre de quien usa la app; al tocarlo se puede cambiar
+  // el nombre o el código de familia.
+  if (dom.profileChip) {
+    dom.profileChip.classList.toggle('hidden', !state.countedBy);
+    dom.profileChip.innerHTML = `${icon('user')}<span>${escapeHtml(state.countedBy)}</span>`;
+    dom.profileChip.title = 'Cambiar tu nombre o el código de familia';
   }
 
   if (dom.syncWrap) {
@@ -205,42 +208,16 @@ function isEditingField() {
   return ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName);
 }
 
-/**
- * Para que nadie tenga que escribir su nombre cada vez: si el campo está
- * vacío, se llena solo con el nombre usado más recientemente en este
- * teléfono o en los conteos de la familia.
- */
-function prefillCountedBy(snapshot) {
-  if (state.form.countedBy || state.namePrefilled) return;
-  const names = mergeCounterNames(
-    readRememberedNames(snapshot.familyCode),
-    recentCounters(snapshot.counts)
-  );
-  if (!names.length) return;
-  state.form.countedBy = names[0];
-  state.namePrefilled = true;
-}
-
 function onStoreUpdate(snapshot) {
   const previous = state.snapshot;
   const recordsChanged = !previous || previous.records !== snapshot.records;
   state.snapshot = snapshot;
-  prefillCountedBy(snapshot);
   updateChrome();
   if (recordsChanged && !onboardingOpen) scheduleRender();
 }
 
-function setTab(tab) {
-  state.tab = VIEW_MODULES[tab] ? tab : 'inventario';
-  refresh();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
 function handleRoute() {
-  const next = parseHash();
-  if (next !== state.tab) {
-    state.tab = next;
-  }
+  state.tab = parseHash();
   renderView();
 }
 
@@ -262,15 +239,12 @@ function startCount(supplyId) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function changeFamily() {
-  if (
-    !window.confirm(
-      '¿Usar otro código de familia? Los datos de la familia actual no se borran; solo cambias de familia en este teléfono.'
-    )
-  ) {
-    return;
-  }
-  showOnboarding(state.familyCode ?? '');
+/**
+ * Tocar el nombre de arriba abre la misma pantalla del inicio para cambiar
+ * el nombre o el código de familia.
+ */
+function editProfile() {
+  showOnboarding({ cancellable: true });
 }
 
 function showLoading(text = 'Conectando con la nube…') {
@@ -289,32 +263,8 @@ function toast(message, tone = 'default', options = {}) {
   element.className = `toast toast-${tone}`;
   const iconName = tone === 'success' ? 'check' : tone === 'danger' || tone === 'warning' ? 'alert' : 'info';
   element.innerHTML = `${icon(iconName)}<span>${escapeHtml(message)}</span>`;
-
-  let removeTimer = null;
-  const remove = () => {
-    window.clearTimeout(removeTimer);
-    element.remove();
-  };
-
-  const action = options?.action;
-  if (action?.label && typeof action?.onClick === 'function') {
-    const actionButton = document.createElement('button');
-    actionButton.type = 'button';
-    actionButton.className = 'toast-action';
-    actionButton.textContent = String(action.label);
-    actionButton.addEventListener('click', async () => {
-      remove();
-      try {
-        await action.onClick();
-      } catch (error) {
-        toast(error?.message ?? 'No se pudo completar la acción.', 'danger');
-      }
-    });
-    element.appendChild(actionButton);
-  }
-
   dom.toastContainer.appendChild(element);
-  removeTimer = window.setTimeout(remove, options?.duration ?? 4200);
+  window.setTimeout(() => element.remove(), options?.duration ?? 4200);
 }
 
 async function installApp() {
@@ -347,8 +297,6 @@ function cleanupStore() {
 }
 
 function showFatalError(error) {
-  onboardingOpen = false;
-  dom.onboarding.classList.add('hidden');
   hideLoading();
   state.snapshot = null;
 
@@ -366,14 +314,7 @@ function showFatalError(error) {
 }
 
 async function startApp() {
-  const familyCode = state.familyCode || readStoredFamilyCode();
-  if (!familyCode) {
-    showOnboarding('');
-    return;
-  }
-
   try {
-    state.familyCode = familyCode;
     state.snapshot = null;
     cleanupStore();
     showLoading('Conectando con la nube…');
@@ -387,8 +328,8 @@ async function startApp() {
     }
 
     const store = new InventoryStore({
-      adapter: new FirestoreAdapter({ firebaseConfig: config, familyCode }),
-      familyCode
+      adapter: new FirestoreAdapter({ firebaseConfig: config, familyCode: state.familyCode }),
+      familyCode: state.familyCode
     });
     await store.init();
 
@@ -396,8 +337,6 @@ async function startApp() {
     state.unsubscribeStore = store.subscribe(onStoreUpdate);
 
     hideLoading();
-    onboardingOpen = false;
-    dom.onboarding.classList.add('hidden');
     state.today = todayInTimeZone(APP_CONFIG.businessTimeZone);
     renderView();
   } catch (error) {
@@ -406,11 +345,13 @@ async function startApp() {
   }
 }
 
-function showOnboarding(prefill = '') {
+/**
+ * Pantalla del inicio: código de familia y nombre de quien usa la app.
+ * Se muestra la primera vez y cuando alguien toca su nombre arriba.
+ */
+function showOnboarding({ cancellable = false } = {}) {
   onboardingOpen = true;
   hideLoading();
-  state.familyCode = null;
-  updateChrome();
 
   dom.onboarding.classList.remove('hidden');
   dom.onboarding.innerHTML = `
@@ -424,42 +365,95 @@ function showOnboarding(prefill = '') {
       </div>
 
       <p class="onboarding-copy">
-        Escribe el <strong>código de familia</strong> que te dio quien lleva Nuvy Admin.
-        Es el mismo código que aparece arriba en esa app.
+        Esto solo se hace <strong>una vez</strong> en este teléfono.
+        Escribe el código de familia que te dio quien lleva Nuvy Admin y tu nombre.
       </p>
 
       <form id="join-form" novalidate>
         <div class="field">
           <label for="family-code">Código de familia</label>
           <input id="family-code" name="familyCode" type="text" required maxlength="64"
-            autocomplete="off" spellcheck="false" autocapitalize="characters"
-            placeholder="Ej. NUVY-ABCD-2345" value="${escapeHtml(prefill)}">
-          <span class="field-help">No importan las mayúsculas ni los espacios.</span>
+            autocomplete="off" spellcheck="false" autocapitalize="characters" enterkeyhint="next"
+            placeholder="Ej. NUVY-ABCD-2345" value="${escapeHtml(state.familyCode ?? '')}">
+          <span class="field-help">Es el mismo código que aparece arriba en Nuvy Admin. No importan las mayúsculas ni los espacios.</span>
         </div>
+
+        <div class="field">
+          <label for="profile-name">Tu nombre</label>
+          <input id="profile-name" name="countedBy" type="text" required maxlength="60"
+            autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done"
+            placeholder="Escribe tu nombre" value="${escapeHtml(state.countedBy)}">
+          <span class="field-help">Se guardará en cada conteo que registres.</span>
+        </div>
+
         <p class="form-error hidden" data-form-error role="alert"></p>
+
         <button class="button button-primary button-block button-big" type="submit">
-          ${icon('arrowRight')} Entrar
+          ${icon('check')} Entrar
         </button>
+        ${
+          cancellable
+            ? '<button class="button button-block button-ghost" type="button" data-cancel-profile>Cancelar</button>'
+            : ''
+        }
       </form>
     </div>
   `;
 
   const form = dom.onboarding.querySelector('#join-form');
+  const codeInput = form.elements.namedItem('familyCode');
+  const nameInput = form.elements.namedItem('countedBy');
+
+  const close = () => {
+    onboardingOpen = false;
+    dom.onboarding.classList.add('hidden');
+  };
+
+  form.querySelector('[data-cancel-profile]')?.addEventListener('click', close);
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     clearFormError(form);
+
+    let code;
+    let name;
     try {
-      const code = normalizeFamilyCode(form.elements.namedItem('familyCode').value);
-      saveFamilyCode(code);
-      state.familyCode = code;
-      dom.onboarding.classList.add('hidden');
-      await startApp();
+      code = normalizeFamilyCode(codeInput.value);
     } catch (validationError) {
       setFormError(form, validationError?.message ?? 'Escribe un código válido.');
+      codeInput.focus();
+      return;
+    }
+    try {
+      name = normalizeCountedBy(nameInput.value);
+    } catch (validationError) {
+      setFormError(form, validationError?.message ?? 'Escribe tu nombre.');
+      nameInput.focus();
+      return;
+    }
+
+    const familyChanged = code !== state.familyCode || !state.snapshot;
+    saveFamilyCode(code);
+    saveCountedBy(code, name);
+    state.familyCode = code;
+    state.countedBy = name;
+    state.lastSaved = null;
+
+    close();
+    if (familyChanged) {
+      await startApp();
+    } else {
+      // Solo cambió el nombre: no hace falta volver a conectar.
+      updateChrome();
+      refresh();
     }
   });
 
-  form.elements.namedItem('familyCode')?.focus();
+  // En el teléfono no se abre el teclado solo: taparía la pantalla.
+  // En computadora se coloca el cursor en el primer campo vacío.
+  if (!window.matchMedia('(pointer: coarse)').matches) {
+    window.setTimeout(() => (!codeInput.value ? codeInput : nameInput).focus(), 50);
+  }
 }
 
 function registerServiceWorker() {
@@ -473,7 +467,7 @@ function registerServiceWorker() {
 
 function setupChrome() {
   dom.viewRoot = document.getElementById('view-root');
-  dom.familyChip = document.getElementById('family-chip');
+  dom.profileChip = document.getElementById('profile-chip');
   dom.syncWrap = document.getElementById('sync-pill-wrap');
   dom.tabbar = document.getElementById('tabbar');
   dom.loadingScreen = document.getElementById('loading-screen');
@@ -484,10 +478,10 @@ function setupChrome() {
   document.getElementById('brand-mark').innerHTML = icon('snowflake');
   renderTabbar();
 
-  dom.familyChip.addEventListener('click', changeFamily);
+  dom.profileChip.addEventListener('click', editProfile);
   dom.tabbar.addEventListener('click', () => {
     // El hashchange hace el cambio; aquí solo cerramos el teclado.
-    if (document.activeElement?.blur) document.activeElement.blur();
+    document.activeElement?.blur?.();
   });
 
   dom.viewRoot.addEventListener('focusout', () => {
@@ -526,6 +520,8 @@ function boot() {
   setupChrome();
   registerServiceWorker();
 
+  // Un enlace con ?familia=CODIGO deja el código listo; el nombre se
+  // escribe en la pantalla de inicio.
   parseSetupFromUrl();
 
   state.tab = parseHash();
@@ -533,22 +529,27 @@ function boot() {
     window.history.replaceState(null, '', '#inventario');
   }
 
-  let familyCode = readStoredFamilyCode();
-  if (!familyCode && APP_CONFIG.defaultFamilyCode) {
+  state.familyCode = readStoredFamilyCode();
+  if (!state.familyCode && APP_CONFIG.defaultFamilyCode) {
     try {
-      familyCode = saveFamilyCode(APP_CONFIG.defaultFamilyCode);
+      state.familyCode = saveFamilyCode(APP_CONFIG.defaultFamilyCode);
     } catch (error) {
       console.warn('El código de familia de config.js no es válido.', error);
-      familyCode = null;
+      state.familyCode = null;
     }
   }
 
-  if (!familyCode) {
-    showOnboarding('');
+  // Para entrar hacen falta las dos cosas: el código de familia y el nombre
+  // de quien usa la app en este teléfono.
+  if (state.familyCode) {
+    state.countedBy = readCountedBy(state.familyCode);
+  }
+
+  if (!state.familyCode || !state.countedBy) {
+    showOnboarding();
     return;
   }
 
-  state.familyCode = familyCode;
   startApp();
 }
 

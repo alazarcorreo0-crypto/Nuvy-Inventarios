@@ -146,7 +146,7 @@ test('exige la fecha y quién contó', () => {
         input: { date: '2026-12-05', supplyId: 'sup-base', quantity: 1, unit: 'g', countedBy: '   ' },
         supply: BASE
       }),
-    /quién hizo el conteo/
+    /Escribe tu nombre/
   );
 });
 

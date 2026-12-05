@@ -194,29 +194,27 @@ h1 {
   margin-left: auto;
 }
 
-.family-chip {
+.profile-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 34px;
   max-width: 100%;
-  padding: 4px 10px;
+  padding: 4px 12px;
   overflow: hidden;
-  color: var(--ink-soft);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  color: var(--brand-strong);
+  font-size: 0.9rem;
+  font-weight: 800;
   text-overflow: ellipsis;
   white-space: nowrap;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
+  background: var(--brand-soft);
+  border: 1px solid transparent;
   border-radius: 999px;
 }
 
-.family-chip .icon {
-  width: 15px;
-  height: 15px;
-  color: var(--muted);
+.profile-chip .icon {
+  width: 16px;
+  height: 16px;
 }
 
 .sync-pill {
@@ -267,9 +265,9 @@ h1 {
     padding: 4px 9px;
   }
 
-  /* En el teléfono el código de familia cabe en el mismo renglón si no
-   * lleva ícono. Así el encabezado se queda en una sola línea. */
-  .family-chip .icon {
+  /* En el teléfono el nombre cabe en el mismo renglón si no lleva ícono.
+   * Así el encabezado se queda en una sola línea. */
+  .profile-chip .icon {
     display: none;
   }
 }
@@ -428,6 +426,12 @@ h1 {
 .button-soft {
   color: var(--brand-strong);
   background: var(--brand-soft);
+  border-color: transparent;
+}
+
+.button-ghost {
+  color: var(--ink-soft);
+  background: transparent;
   border-color: transparent;
 }
 

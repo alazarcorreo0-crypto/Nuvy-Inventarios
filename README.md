@@ -30,7 +30,7 @@ La app tiene **dos pestañas**, con botones grandes para tocar con el dedo:
 | Pestaña | Para qué sirve |
 | --- | --- |
 | **Inventario** | Muestra cuánto debería haber de cada producto, según el último conteo y las compras. Dice cuántos productos ya se contaron hoy y lleva a los que faltan. |
-| **Registrar** | Para anotar un conteo: fecha, quién cuenta, producto y cantidad. Al guardar, aparece en Nuvy Admin al instante. |
+| **Registrar** | Para anotar un conteo: solo eliges el producto y escribes la cantidad. La fecha y tu nombre se ponen solos. Al guardar, aparece en Nuvy Admin al instante. |
 
 Está pensada para pantallas de celular de cualquier tamaño y funciona sin internet: los conteos se guardan en el teléfono y se suben solos cuando vuelve la conexión.
 
@@ -190,15 +190,15 @@ Después de instalarla, se abre desde el ícono como cualquier app, sin barra de
 ### Registrar un conteo
 
 1. Toca la pestaña **Registrar**.
-2. Revisa que la **fecha** sea la de hoy.
-3. Escribe **quién cuenta** (o toca tu nombre si ya aparece). La app recuerda el último nombre usado.
-4. Elige el **producto**.
-5. Escribe **cuánto queda** y revisa la **unidad** (gramos, kilos, bolsas, piezas, litros…).
+2. Elige el **producto**. Si ya se contó hoy, aparece con una palomita (✓).
+3. Escribe **cuánto queda** y revisa la **unidad** (gramos, kilos, bolsas, piezas, litros…).
    - La app te muestra cuánto **debería** haber según el sistema. Escribe lo que **realmente** haya, aunque sea 0.
    - Abajo te confirma: “Se guardarán 1,500 g de Galleta Oreo”.
-6. Toca **Guardar conteo**.
+4. Toca **Guardar conteo**.
 
-Al guardar aparece un aviso verde **“Guardado”** y, si faltan productos, un botón **“Siguiente”** que te lleva directo al próximo producto. Así se cuentan todos uno tras otro sin buscarlos.
+La fecha es siempre la de hoy y el nombre que se guarda es el que escribiste al iniciar la app en ese teléfono. No hay que llenar nada más.
+
+Al guardar aparece un aviso verde **“Guardado”** con un botón **“Deshacer”**, y si faltan productos, un botón **“Siguiente”** que te lleva directo al próximo producto. Así se cuentan todos uno tras otro sin buscarlos.
 
 ### Contar todo el inventario de un día
 
@@ -209,7 +209,11 @@ Al guardar aparece un aviso verde **“Guardado”** y, si faltan productos, un 
 ### Corregir un error
 
 - **Te equivocaste en la cantidad:** vuelve a registrar el mismo producto con la cantidad correcta. Se usa el conteo más reciente.
-- **Quieres borrar un conteo:** en la pestaña **Registrar**, abajo en **Conteos de hoy**, toca el bote de basura. Puedes **Deshacer** durante unos segundos.
+- **Acabas de guardar y no era eso:** toca **Deshacer** en el aviso verde que aparece después de guardar.
+
+### Cambiar tu nombre o el código de familia
+
+Toca tu nombre arriba a la derecha. Ahí puedes cambiar tu nombre o el código de familia. Los datos de la familia anterior no se borran.
 
 ### Reglas que conviene saber
 
@@ -282,17 +286,17 @@ js/
     units.js               │ Copias idénticas de Nuvy Admin: garantizan que
     inventory.js           │ el inventario estimado se calcule igual.
     validation.js          ┘
-    counted-by.js          Nombre de quien cuenta y nombres recientes
+    counted-by.js          Nombre de quien usa la app (se guarda en cada conteo)
     count-record.js        Arma el registro de conteo (misma forma que Nuvy Admin)
   services/
-    settings-store.js      Código de familia, nombres recordados y enlaces
+    settings-store.js      Código de familia, nombre de quien usa la app y enlaces
     firestore-adapter.js   Firestore en tiempo real con caché sin conexión
     store.js               Almacén de solo inventario
   ui/                      Íconos, componentes y helpers de formulario
   views/
     inventario.js          Pestaña Inventario
     registrar.js           Pestaña Registrar
-tests/                     Pruebas con node --test (37 pruebas)
+tests/                     Pruebas con node --test (36 pruebas)
 vendor/firebase/           SDK de Firebase 10.14.1 incluido localmente
 scripts/check-syntax.mjs   Revisión de sintaxis
 ```
@@ -316,7 +320,7 @@ Un conteo se escribe con la **misma forma que `addCount` en Nuvy Admin** (`js/se
   enteredQuantity,   // cantidad tal como se escribió
   enteredUnit,       // unidad tal como se eligió
   contentPerUnit, baseUnit,
-  countedBy,         // NUEVO: nombre de quien contó
+  countedBy,         // nombre de quien usa la app (se escribe al iniciar)
   createdAt, updatedAt, schemaVersion: 1
 }
 ```
@@ -337,7 +341,7 @@ Los archivos de `js/core/` marcados arriba son copias idénticas de Nuvy Admin. 
 Requisitos: Node.js 18+ y Python (para el servidor local).
 
 ```bash
-npm test          # 37 pruebas
+npm test          # 36 pruebas
 npm run check     # revisión de sintaxis y archivos
 npm run serve     # servidor local en http://localhost:8081
 ```

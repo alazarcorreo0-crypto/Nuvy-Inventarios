@@ -9,7 +9,7 @@ import { normalizeFamilyCode, validateFirebaseConfig } from '../core/validation.
 const KEYS = {
   familyCode: 'nuvy-inventario.familyCode',
   firebaseConfig: 'nuvy-inventario.firebaseConfig',
-  names: 'nuvy-inventario.names'
+  countedBy: 'nuvy-inventario.countedBy'
 };
 
 function safeGet(key) {
@@ -91,33 +91,24 @@ export function hasCodeFirebaseConfig() {
   return Boolean(APP_CONFIG.firebase);
 }
 
-/* ── Nombres recordados (¿quién cuenta?) ───────────────────────────────── */
+/* ── ¿Quién usa la app en este teléfono? ───────────────────────────────── */
 
-function namesKey(familyCode) {
-  return `${KEYS.names}.${normalizeFamilyCode(familyCode)}`;
-}
-
-export function readRememberedNames(familyCode) {
-  const raw = safeGet(namesKey(familyCode));
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((name) => typeof name === 'string' && name) : [];
-  } catch {
-    return [];
-  }
+function countedByKey(familyCode) {
+  return `${KEYS.countedBy}.${normalizeFamilyCode(familyCode)}`;
 }
 
 /**
- * Guarda el nombre usado más reciente al principio de la lista, sin repetir.
+ * Nombre de la persona que usa la app en este teléfono para esa familia.
+ * Se escribe una sola vez, al iniciar la app, y se guarda en cada conteo
+ * que esa persona registre.
  */
-export function rememberName(familyCode, name, limit = 6) {
-  const clean = String(name ?? '').trim();
-  if (!clean) return readRememberedNames(familyCode);
-  const next = [clean, ...readRememberedNames(familyCode).filter((item) => item !== clean)];
-  const limited = next.slice(0, limit);
-  safeSet(namesKey(familyCode), JSON.stringify(limited));
-  return limited;
+export function readCountedBy(familyCode) {
+  const value = safeGet(countedByKey(familyCode));
+  return value ? String(value).trim() : '';
+}
+
+export function saveCountedBy(familyCode, name) {
+  safeSet(countedByKey(familyCode), String(name ?? '').trim());
 }
 
 /* ── Enlaces de configuración ──────────────────────────────────────────── */

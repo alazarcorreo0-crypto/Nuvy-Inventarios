@@ -1,23 +1,19 @@
-import { APP_CONFIG } from '../config.js';
-import { formatDateShort } from '../core/dates.js';
 import { baseQuantity } from '../core/format.js';
-import { mergeCounterNames, recentCounters } from '../core/counted-by.js';
 import {
   countToBase,
   countUnitOptions,
   getBaseUnitLabel,
   getTypeLabel
 } from '../core/units.js';
-import { readRememberedNames, rememberName } from '../services/settings-store.js';
 import { emptyState, escapeHtml, notice } from '../ui/components.js';
 import { icon } from '../ui/icons.js';
-import { confirmDelete, handleSubmit, readForm, setFormError } from '../ui/form.js';
+import { handleSubmit, readForm } from '../ui/form.js';
 import { pendingSupplies } from './inventario.js';
 
 /**
- * Valores que muestra el formulario. Los valores viven en ctx.state.form
- * para que no se pierdan si la pantalla se vuelve a dibujar mientras la
- * persona está escribiendo (por ejemplo, cuando llega un cambio de Nuvy Admin).
+ * Valores que muestra el formulario. Viven en ctx.state.form para que no se
+ * pierdan si la pantalla se vuelve a dibujar mientras la persona escribe
+ * (por ejemplo, cuando llega un cambio de Nuvy Admin).
  */
 function resolveForm(ctx) {
   const form = ctx.state.form;
@@ -37,26 +33,24 @@ function resolveForm(ctx) {
       : (options[0]?.value ?? '');
   }
 
-  return {
-    date: form.date || ctx.today,
-    countedBy: form.countedBy ?? '',
-    supplyId,
-    supply,
-    options,
-    unit,
-    quantity: form.quantity ?? ''
-  };
+  return { supplyId, supply, options, unit, quantity: form.quantity ?? '' };
 }
 
-function formatTime(iso) {
+/**
+ * "Hoy sábado 5 de diciembre": la fecha con la que se guardará el conteo.
+ * No hay que elegirla: siempre es el día de hoy.
+ */
+function todayLabel(today) {
   try {
-    return new Intl.DateTimeFormat('es-MX', {
-      hour: 'numeric',
-      minute: '2-digit',
-      timeZone: APP_CONFIG.businessTimeZone
-    }).format(new Date(iso));
+    const text = new Intl.DateTimeFormat('es-MX', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC'
+    }).format(new Date(`${today}T12:00:00.000Z`));
+    return `Hoy ${text.replace(',', '')}`;
   } catch {
-    return '';
+    return 'Hoy';
   }
 }
 
@@ -71,8 +65,9 @@ function unitOptions(options, selected) {
 
 /**
  * Productos agrupados por tipo (Base, Seco, Líquido, Desechables…).
+ * Los que ya se contaron hoy llevan una palomita, para verlo al elegir.
  */
-function supplySelect(supplies, selected) {
+function supplySelect(supplies, selected, countedToday) {
   const groups = new Map();
   for (const supply of supplies) {
     if (!groups.has(supply.type)) groups.set(supply.type, []);
@@ -84,10 +79,10 @@ function supplySelect(supplies, selected) {
       ([type, items]) => `
         <optgroup label="${escapeHtml(getTypeLabel(type))}">
           ${items
-            .map(
-              (supply) =>
-                `<option value="${escapeHtml(supply.id)}" ${supply.id === selected ? 'selected' : ''}>${escapeHtml(supply.name)}</option>`
-            )
+            .map((supply) => {
+              const done = countedToday.has(supply.id) ? '✓ ' : '';
+              return `<option value="${escapeHtml(supply.id)}" ${supply.id === selected ? 'selected' : ''}>${done}${escapeHtml(supply.name)}</option>`;
+            })
             .join('')}
         </optgroup>
       `
@@ -95,40 +90,30 @@ function supplySelect(supplies, selected) {
     .join('');
 }
 
-function renderTodayItem(count) {
-  return `
-    <div class="count-item">
-      <div class="count-main">
-        <strong>${escapeHtml(count.supplyName ?? 'Producto')}</strong>
-        <span>${escapeHtml(count.countedBy ? `${count.countedBy} · ` : '')}${formatTime(count.createdAt)}</span>
-      </div>
-      <span class="count-qty">${escapeHtml(baseQuantity(count.quantity, count.baseUnit ?? 'g'))}</span>
-      <button class="icon-button" type="button" data-delete-count="${escapeHtml(count.id)}" aria-label="Borrar conteo de ${escapeHtml(count.supplyName ?? 'producto')}">
-        ${icon('trash')}
-      </button>
-    </div>
-  `;
-}
-
 /**
- * Aviso verde después de guardar, con un botón para pasar directo al
- * siguiente producto que falte contar hoy.
+ * Aviso verde después de guardar, con "Deshacer" por si se equivocó y un
+ * botón para pasar directo al siguiente producto que falte contar hoy.
  */
 function renderSavedBanner(ctx) {
-  if (!ctx.state.lastSaved) return '';
-  const current = ctx.state.form.supplyId;
-  const next = pendingSupplies(ctx).find((supply) => supply.id !== current);
+  const saved = ctx.state.lastSaved;
+  if (!saved) return '';
+
+  const next = pendingSupplies(ctx).find((supply) => supply.id !== ctx.state.form.supplyId);
 
   return `
     <div class="saved-banner" role="status">
       ${icon('check')}
-      <span><strong>Guardado:</strong> ${escapeHtml(ctx.state.lastSaved)}</span>
+      <span>
+        <strong>${saved.offline ? 'Guardado en este teléfono:' : 'Guardado:'}</strong>
+        ${escapeHtml(saved.text)}${saved.offline ? '. Se subirá cuando vuelva el internet.' : ''}
+      </span>
+      <button class="button button-small" type="button" data-undo-count>Deshacer</button>
       ${
         next
           ? `<button class="button button-small button-primary" type="button" data-count-next>
                Siguiente: ${escapeHtml(next.name)} ${icon('arrowRight')}
              </button>`
-          : `<strong>¡Ya contaste todo hoy!</strong>`
+          : '<strong>¡Ya contaste todo hoy!</strong>'
       }
     </div>
   `;
@@ -136,14 +121,12 @@ function renderSavedBanner(ctx) {
 
 export function render(ctx) {
   const supplies = ctx.snapshot.supplies;
-  const todays = ctx.snapshot.counts.filter((count) => count.date === ctx.today);
 
   if (supplies.length === 0) {
     return `
       <div class="page">
         <div class="page-heading">
           <h1>Registrar conteo</h1>
-          <p>Busca el producto y escribe cuánto queda.</p>
         </div>
         ${emptyState({
           iconName: 'box',
@@ -156,58 +139,28 @@ export function render(ctx) {
 
   const view = resolveForm(ctx);
   const estimate = view.supply
-    ? ctx.store.getEstimatedInventoryFor(view.supply, view.date)
+    ? ctx.store.getEstimatedInventoryFor(view.supply, ctx.today)
     : null;
   const hasEstimate = estimate?.quantity !== null && estimate?.quantity !== undefined;
-  const sameDay = view.supply
-    ? ctx.snapshot.counts.find(
-        (count) => count.supplyId === view.supply.id && count.date === view.date
-      )
-    : null;
 
-  const names = mergeCounterNames(
-    readRememberedNames(ctx.snapshot.familyCode),
-    recentCounters(ctx.snapshot.counts)
-  );
+  const todaysCounts = ctx.snapshot.counts.filter((count) => count.date === ctx.today);
+  const countedToday = new Set(todaysCounts.map((count) => count.supplyId));
+  const sameDay = todaysCounts.find((count) => count.supplyId === view.supplyId);
 
   return `
     <div class="page">
       <div class="page-heading">
         <h1>Registrar conteo</h1>
-        <p>Busca el producto y escribe cuánto queda.</p>
+        <p class="count-context">${escapeHtml(todayLabel(ctx.today))} · ${escapeHtml(ctx.state.countedBy)}</p>
       </div>
 
       ${renderSavedBanner(ctx)}
 
       <form class="card form-card" id="count-form" novalidate>
         <div class="field">
-          <label for="count-date">Fecha</label>
-          <input id="count-date" name="date" type="date" required value="${escapeHtml(view.date)}">
-        </div>
-
-        <div class="field">
-          <label for="counted-by">¿Quién cuenta?</label>
-          <input id="counted-by" name="countedBy" type="text" required maxlength="60" autocomplete="off"
-            autocapitalize="words" spellcheck="false" enterkeyhint="next"
-            placeholder="Escribe tu nombre" value="${escapeHtml(view.countedBy)}">
-          ${
-            names.length
-              ? `<div class="chips">
-                  ${names
-                    .map(
-                      (name) =>
-                        `<button type="button" class="chip ${name === view.countedBy ? 'chip-active' : ''}" data-name="${escapeHtml(name)}">${escapeHtml(name)}</button>`
-                    )
-                    .join('')}
-                </div>`
-              : ''
-          }
-        </div>
-
-        <div class="field">
           <label for="count-supply">Producto</label>
           <select id="count-supply" name="supplyId" required>
-            ${supplySelect(supplies, view.supplyId)}
+            ${supplySelect(supplies, view.supplyId, countedToday)}
           </select>
         </div>
 
@@ -240,7 +193,7 @@ export function render(ctx) {
             ? notice({
                 tone: 'warning',
                 iconName: 'alert',
-                text: `Ya hay un conteo de este producto para el ${formatDateShort(view.date)}${sameDay.countedBy ? ` hecho por ${sameDay.countedBy}` : ''}. Si guardas otro, se usará el número nuevo.`
+                text: `Ya hay un conteo de este producto hoy${sameDay.countedBy ? ` hecho por ${sameDay.countedBy}` : ''}. Si guardas otro, se usará el número nuevo.`
               })
             : ''
         }
@@ -253,15 +206,6 @@ export function render(ctx) {
           </button>
         </div>
       </form>
-
-      <section class="section">
-        <h2 class="section-title">Conteos de hoy <span class="section-count">${todays.length}</span></h2>
-        ${
-          todays.length
-            ? `<div class="card list-card" data-today-list>${todays.map(renderTodayItem).join('')}</div>`
-            : '<p class="muted">Todavía no hay conteos registrados hoy.</p>'
-        }
-      </section>
     </div>
   `;
 }
@@ -294,11 +238,6 @@ export function bind(root, ctx) {
     ctx.state.form[name] = value;
   };
 
-  field('date').addEventListener('input', (event) => remember('date', event.target.value));
-  field('date').addEventListener('change', () => ctx.refresh());
-
-  field('countedBy').addEventListener('input', (event) => remember('countedBy', event.target.value));
-
   field('supplyId').addEventListener('change', () => {
     // Al cambiar de producto no se arrastra la cantidad ni la unidad anterior.
     remember('supplyId', field('supplyId').value);
@@ -320,62 +259,51 @@ export function bind(root, ctx) {
     updatePreview(form, ctx);
   });
 
-  form.querySelector('.chips')?.addEventListener('click', (event) => {
-    const chip = event.target.closest('[data-name]');
-    if (!chip) return;
-    remember('countedBy', chip.dataset.name);
-    ctx.refresh();
-  });
-
   root.querySelector('[data-count-next]')?.addEventListener('click', () => {
     const next = pendingSupplies(ctx).find((supply) => supply.id !== ctx.state.form.supplyId);
     if (next) ctx.startCount(next.id);
+  });
+
+  root.querySelector('[data-undo-count]')?.addEventListener('click', async () => {
+    const saved = ctx.state.lastSaved;
+    if (!saved?.id) return;
+    try {
+      await ctx.store.deleteRecord(saved.id);
+      ctx.state.form.supplyId = saved.supplyId;
+      ctx.state.form.unit = '';
+      ctx.state.form.quantity = '';
+      ctx.state.lastSaved = null;
+      ctx.toast('Conteo deshecho. Si quieres, vuelve a contar ese producto.', 'info');
+      ctx.refresh();
+    } catch (error) {
+      ctx.toast(error?.message ?? 'No se pudo deshacer.', 'danger');
+    }
   });
 
   updatePreview(form, ctx);
 
   handleSubmit(form, async () => {
     const values = readForm(form);
-    const record = await ctx.store.addCount(values);
-    rememberName(ctx.snapshot.familyCode, values.countedBy);
+    // La fecha es siempre el día de hoy y el nombre es el que se escribió
+    // al iniciar la app: aquí solo se eligen producto y cantidad.
+    const record = await ctx.store.addCount({
+      date: ctx.today,
+      supplyId: values.supplyId,
+      quantity: values.quantity,
+      unit: values.unit,
+      countedBy: ctx.state.countedBy
+    });
 
-    // La fecha y el nombre se conservan para seguir contando los demás
-    // productos; la cantidad se limpia para que no se guarde dos veces.
+    // La fecha y el nombre no cambian; la cantidad se limpia para que no se
+    // guarde dos veces.
     remember('quantity', '');
-    ctx.state.lastSaved = `${record.supplyName}: ${baseQuantity(record.quantity, record.baseUnit)}`;
-    ctx.toast(
-      navigator.onLine
-        ? 'Conteo guardado. Ya aparece en Nuvy Admin.'
-        : 'Guardado en este teléfono. Se subirá solo cuando vuelva el internet.',
-      'success'
-    );
+    ctx.state.lastSaved = {
+      id: record.id,
+      supplyId: record.supplyId,
+      text: `${record.supplyName}: ${baseQuantity(record.quantity, record.baseUnit)}`,
+      offline: !navigator.onLine
+    };
     ctx.refresh();
-  });
-
-  root.querySelector('[data-today-list]')?.addEventListener('click', async (event) => {
-    const button = event.target.closest('[data-delete-count]');
-    if (!button) return;
-    const count = ctx.snapshot.counts.find((item) => item.id === button.dataset.deleteCount);
-    if (!count) return;
-    if (!confirmDelete(`¿Borrar el conteo de ${count.supplyName}?`)) return;
-
-    try {
-      await ctx.store.deleteRecord(count.id);
-      ctx.toast('Conteo borrado.', 'default', {
-        duration: 10000,
-        action: {
-          label: 'Deshacer',
-          onClick: async () => {
-            await ctx.store.restoreRecord(count);
-            ctx.toast('Listo: quedó como estaba.', 'success');
-            ctx.refresh();
-          }
-        }
-      });
-      ctx.refresh();
-    } catch (error) {
-      ctx.toast(error?.message ?? 'No se pudo borrar el conteo.', 'danger');
-    }
   });
 
   if (ctx.state.focusQuantity) {

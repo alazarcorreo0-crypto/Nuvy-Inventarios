@@ -1,0 +1,12 @@
+{
+  "name": "nuvy-inventario",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PWA instalable para que el equipo registre conteos de inventario que se sincronizan al instante con Nuvy Admin.",
+  "scripts": {
+    "serve": "python -m http.server 8081",
+    "test": "node --test tests/*.test.js",
+    "check": "node scripts/check-syntax.mjs"
+  }
+}
